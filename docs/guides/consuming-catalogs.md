@@ -86,7 +86,7 @@ Avoid fetching an artifact at render time solely to obtain a name — resolve an
 
 ## Resolving artifacts
 
-Each entry provides its artifact via either `url` or `data`:
+Each entry provides its artifact via exactly one of `url`, `data`, or `git`:
 
 ```python
 def resolve_artifact(entry):
@@ -99,7 +99,13 @@ def resolve_artifact(entry):
         with urllib.request.urlopen(entry["url"]) as resp:
             return json.load(resp)
 
-    raise ValueError("Entry has neither url nor data")
+    if "git" in entry:
+        # Artifact is a directory in a Git repository at a pinned commit.
+        # Retrieve it as the spec's "Retrieving a Git Source" describes,
+        # or skip the entry if you don't support Git sources.
+        return fetch_git_directory(entry["git"])
+
+    raise ValueError("Entry has no url, data, or git")
 ```
 
 When fetching from `url`, the server should respond with the content type declared in the entry's `type` field.

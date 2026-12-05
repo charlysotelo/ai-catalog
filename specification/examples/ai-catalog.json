@@ -60,6 +60,22 @@
       "tags": ["finance", "plugin", "skills", "mcp"],
       "url": "https://plugins.acme-corp.com/finance-assistant.zip",
       "updatedAt": "2026-02-22T16:00:00Z"
+    },
+    {
+      "identifier": "urn:air:acme-corp.com:ledger-reconciliation:skill",
+      "displayName": "Ledger Reconciliation",
+      "type": "application/agent-skills+zip",
+      "description": "Agent Skill fetched from a directory of the Acme skills repository at a pinned commit.",
+      "tags": ["finance", "skill"],
+      "git": {
+        "url": "https://github.com/acme-corp/agent-skills.git",
+        "path": "skills/ledger-reconciliation",
+        "ref": "v2.3.0",
+        "commit": "4f2d9c0b7e1a8356d2c4b9e07a1f63d58e2b9c41"
+      },
+      "version": "2.3.0",
+      "digest": "sha256:3b7e0c91d4a2f58e6c1b9d07a4e3f2c5b8d6a1e09f7c3b2d4e5a6f8c9d0b1a2e",
+      "updatedAt": "2026-02-22T16:00:00Z"
     }
   ]
 }

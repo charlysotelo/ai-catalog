@@ -79,8 +79,8 @@ Every entry must have these three things:
 `type`
 :   The media type of the artifact. This is how clients determine what kind of artifact this is without fetching it.
 
-`url` **or** `data`
-:   Exactly one of these must be present. Use `url` to reference an external document, or `data` to embed the artifact inline (see [url vs data](#url-vs-data)).
+`url`, `data`, **or** `git`
+:   Exactly one of these must be present. Use `url` to reference an external document, `data` to embed the artifact inline, or `git` to point at a directory in a Git repository at a pinned commit (see [url vs data](#url-vs-data)).
 
 ### Choosing a type {#choosing-a-type}
 
@@ -157,6 +157,9 @@ Each entry must provide its artifact content via exactly one of these fields:
 `data`
 :   The complete artifact document embedded directly as a JSON value. The structure is determined by the `type` field and is opaque to the AI Catalog spec. Like all catalog data, the value must be valid input to JCS; canonical serialization is not required.
 
+`git`
+:   A directory in a Git repository at a pinned commit: `url` (the HTTPS repository URL), `commit` (the full commit object name), and optional `path` and `ref`. Clients fetch that commit and treat the directory as the unpacked artifact, such as a plugin or skill bundle. Set `digest` to the [Git tree manifest digest](https://agent-card.github.io/ai-catalog/spec/#git-tree-manifest-digest) of the directory.
+
 **Use `url` when:**
 - The artifact is large
 - The artifact is updated independently of the catalog
@@ -166,6 +169,10 @@ Each entry must provide its artifact content via exactly one of these fields:
 - You want a fully self-contained catalog
 - You're packaging a multi-artifact bundle (see [Organizing Catalogs](organizing-catalogs.md#multi-artifact-packaging))
 - The artifact is small and unlikely to change independently
+
+**Use `git` when:**
+- The artifact is a directory in a Git repository, such as one plugin or skill in a monorepo
+- You want clients to fetch the reviewed commit directly instead of a rebuilt archive
 
 ## Identifier best practices
 
