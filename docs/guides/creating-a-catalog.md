@@ -152,7 +152,7 @@ A fully populated entry for an artifact that benefits from `displayName`:
 Each entry must provide its artifact content via exactly one of these fields:
 
 `url`
-:   A URL where clients fetch the full artifact. The server at that URL should respond with the content type declared in `type`. This is the recommended approach for most cases.
+:   A URL where clients fetch the full artifact. The server at that URL should respond with the content type declared in `type`. This is the recommended approach for most cases. When the artifact is a directory in a Git repository, such as one plugin or skill in a monorepo, `url` can instead be a [Git URL](https://agent-card.github.io/ai-catalog/spec/#git-urls) pinned to a commit, for example `git+https://github.com/acme-corp/agent-skills.git@{commit}#subdirectory=skills/ledger-reconciliation&ref=v2.3.0`. Clients fetch that commit and treat the directory as the unpacked artifact. Set `digest` to the [Git tree manifest digest](https://agent-card.github.io/ai-catalog/spec/#git-tree-manifest-digest) of the directory.
 
 `data`
 :   The complete artifact document embedded directly as a JSON value. The structure is determined by the `type` field and is opaque to the AI Catalog spec. Like all catalog data, the value must be valid input to JCS; canonical serialization is not required.
@@ -161,6 +161,10 @@ Each entry must provide its artifact content via exactly one of these fields:
 - The artifact is large
 - The artifact is updated independently of the catalog
 - You want to keep the catalog file small
+
+**Use a Git URL when:**
+- The artifact is a directory in a Git repository, such as one plugin or skill in a monorepo
+- You want clients to fetch the reviewed commit directly instead of a rebuilt archive
 
 **Use `data` when:**
 - You want a fully self-contained catalog

@@ -315,7 +315,10 @@ provide the artifact content:
 `url`
 : A string containing a URL where the full artifact document can be
   retrieved. The document served at this URL SHOULD be served with
-  the media type declared in the `type` field.
+  the media type declared in the `type` field. The URL MAY instead be a
+  [Git URL](#git-urls), which locates the artifact as a directory in a
+  Git repository at a pinned commit; that directory is the unpacked
+  content of the artifact format declared in the `type` field.
 
 `data`
 : A JSON value containing the complete artifact document inline. The
@@ -418,8 +421,10 @@ for the full consumer resolution order.
 `digest`
 : A string containing the artifact content digest in [Digest Format](#digest-format).
   For `url`, hash the exact retrieved artifact bytes. For `data`, hash the
-  UTF-8 JCS-canonicalized [[RFC8785]] JSON value. A digest alone does not
-  authenticate its source; see
+  UTF-8 JCS-canonicalized [[RFC8785]] JSON value. For a
+  [Git URL](#git-urls), hash the
+  [Git tree manifest](#git-tree-manifest-digest) of the retrieved directory.
+  A digest alone does not authenticate its source; see
   [Entry Release Coverage](#entry-release-coverage).
 
 `trustManifests`
@@ -629,6 +634,134 @@ publisher identity, trust, or equivalence with another identifier.
 
 The extension key is illustrative.
 
+## Git URLs
+
+A Git URL is an entry `url` that locates an artifact as a directory in a
+Git repository at a pinned commit, for example one plugin or skill in a
+repository that holds many. It uses the `git+https` scheme:
+
+```
+git-url    = "git+https://" authority repo-path "@" commit
+             [ "#" parameters ]
+repo-path  = 1*( "/" segment )
+commit     = 40lower-hex / 64lower-hex
+lower-hex  = DIGIT / %x61-66
+parameters = parameter *( "&" parameter )
+parameter  = ( "subdirectory" / "ref" ) "=" value
+value      = *( unreserved / pct-encoded / sub-delims-no-amp
+                / ":" / "@" / "/" / "?" )
+sub-delims-no-amp = "!" / "$" / "'" / "(" / ")" / "*" / "+" / ","
+                  / ";"
+```
+
+`authority`, `segment`, `unreserved`, and `pct-encoded` are as defined in
+[[RFC3986]]. A Git URL MUST NOT contain user information or a query.
+
+The commit
+: The text after the last `@` in the path. It MUST be the full lowercase
+  hexadecimal commit object name: 40 characters for a SHA-1 repository or
+  64 characters for a SHA-256 repository. Branch names, tag names, and
+  abbreviated object names MUST NOT be used.
+
+The repository URL
+: `https://` followed by the authority and the path before the last `@`.
+
+`subdirectory`
+: OPTIONAL. The path of a directory relative to the repository root in
+  the commit. It uses `/` as the separator and MUST NOT begin or end with
+  `/` or contain empty, `.`, or `..` segments. When absent, the artifact
+  is the repository root.
+
+`ref`
+: OPTIONAL. The name of a branch or tag from which the commit is
+  reachable. It is informational and a retrieval fallback; it MUST NOT
+  override the commit.
+
+Each parameter MUST appear at most once. Parameter values are
+percent-encoded; `&`, `=`, `#`, and `%` in a value MUST be
+percent-encoded. A consumer MUST fail retrieval when a Git URL contains a
+parameter this specification does not define.
+
+```json
+{
+  "identifier": "urn:air:plugins.example:claude-code/review-tools",
+  "type": "application/agent-plugins+zip",
+  "url": "git+https://git.example/example/claude-plugins.git@a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0#subdirectory=plugins/review-tools&ref=v1.2.0",
+  "version": "1.2.0",
+  "digest": "sha256:9c1185a5c5e9fc54612808977ee8f548b2258d31b4c8a1d0e8ab3e5b6b1d0f3a"
+}
+```
+
+The entry `identifier` identifies the artifact, not its location. It MUST
+remain stable when the commit, `ref`, or `subdirectory` changes.
+
+### Retrieving a Git URL
+
+A consumer retrieves the artifact for a Git URL as follows:
+
+1. Parse the Git URL. A URL that does not match the syntax above fails
+   retrieval.
+2. Check the repository URL under [Safe Fetching](#safe-fetching). Only
+   Git's HTTPS transport is permitted.
+3. Fetch the commit directly from the repository. If the server refuses
+   to fetch by commit and `ref` is present, the consumer MAY fetch `ref`,
+   and MUST then require the commit to be reachable from it. Otherwise
+   retrieval fails.
+4. Resolve `subdirectory` in that commit. It MUST name a directory (a Git
+   tree). A missing path, a file, or a submodule fails retrieval.
+5. Take the directory's contents as stored in Git. Consumers MUST NOT
+   apply checkout filters, such as Git LFS smudge filters, end-of-line
+   conversion, or `export-ignore` attributes. Consumers MUST NOT fetch
+   submodules and MUST fail retrieval when the directory contains a
+   submodule or a symbolic link whose target resolves outside the
+   directory.
+6. When `entry.digest` is present, verify it as described in
+   [Verifying Artifact Integrity](#verifying-artifact-integrity).
+
+A shallow or partial fetch and a sparse checkout of the directory are
+sufficient. The result is a directory that the consumer treats as the
+unpacked content of the artifact format declared by `type`; for example,
+for `application/agent-plugins+zip` it is the plugin root.
+
+Consumers that do not support Git URLs MUST skip entries whose `url` uses
+the `git+https` scheme and MUST NOT reject the catalog because of them.
+
+### Git Tree Manifest Digest
+
+A commit object name is a locator, not an artifact digest: most
+repositories use SHA-1, which does not meet the
+[Digest Format](#digest-format) minimum. The digest of an artifact
+located by a Git URL is computed over a tree manifest of the retrieved
+directory:
+
+1. List every regular file and symbolic link under the directory,
+   recursively, as stored in Git.
+2. For each item, produce one line consisting of a kind (`f` for a
+   regular file, `x` for an executable file, `l` for a symbolic link), a
+   space, the lowercase hexadecimal SHA-256 of the item's content (for a
+   symbolic link, its target), a space, the item's path relative to the
+   directory using `/` separators, and a line feed (`U+000A`).
+3. Sort the lines by path, comparing UTF-8 bytes. A path that contains a
+   line feed or is not valid UTF-8 fails digest computation.
+4. Compute the SHA-256 of the concatenated lines and write it in
+   [Digest Format](#digest-format).
+
+The tree manifest can be computed from Git objects or from a checkout and
+does not depend on any archive format.
+
+For example, a directory containing an executable `scripts/hello.sh` with
+content `#!/bin/sh\necho hello\n` and a `SKILL.md` with content
+`---\nname: hello\ndescription: Says hello.\n---\n\nRun scripts/hello.sh.\n`
+has this tree manifest:
+
+```
+f 610dd8406c224023ed7e04133df7fa7fec72787e6e8da9a84a2caab07ef68e4d SKILL.md
+x bfdeaeb08cffb6a36438bcd12dda25417e3cdd36f1e7e482a2849d539225288b scripts/hello.sh
+```
+
+and the digest
+`sha256:ac4e70c949e1c1678c96b2498ba91b2f861acded6e266f820ec79691155421c3`.
+
 ## Publisher Object
 
 The Publisher object identifies the entity responsible for an artifact.
@@ -787,13 +920,18 @@ It MAY contain both `digest` and `url`.
   `subject.digest` MUST be present exactly when `entry.digest` is present,
   and its value MUST exactly equal `entry.digest`. For `url`, hash the exact
   retrieved artifact bytes. For `data`, hash the UTF-8 JCS-canonicalized
-  JSON value.
+  JSON value. For a Git URL, hash the
+  [Git tree manifest](#git-tree-manifest-digest).
 
 `url`
-: An absolute HTTPS URL identifying the artifact resource. When present,
-  it MUST exactly equal the containing entry's `url`. It is REQUIRED when
-  `digest` is absent. A URL binding identifies the resource at that location;
-  it does not bind its current representation to particular bytes.
+: An absolute HTTPS URL or a [Git URL](#git-urls) identifying the artifact
+  resource. When present, it MUST exactly equal the containing entry's
+  `url`. It is REQUIRED when `digest` is absent. A URL binding identifies
+  the resource at that location; it does not bind its current
+  representation to particular bytes. A Git URL binding also identifies
+  the commit the signer selected, at the strength of the repository's
+  object hash; consumers that need SHA-256 assurance require a digest
+  binding.
 
 `version`
 : A string containing the artifact release version. `subject.version` MUST
@@ -940,7 +1078,8 @@ identity using an unsupported profile.
 
 ### Safe Fetching
 
-Verification procedures direct consumers to fetch artifact URLs, evidence
+Verification procedures direct consumers to fetch artifact URLs, the
+repository URLs of [Git URLs](#git-urls), evidence
 references (`attestation.uri`, `statementUri`, and `registryUri`), and
 identity-resolution endpoints derived from signing metadata. These inputs
 may be attacker-controlled before authentication, so these fetches are a
@@ -954,10 +1093,13 @@ Consumers performing verification MUST:
   redirect.
 - Restrict fetches to the `https` scheme (or inline `data:` URIs) and
   refuse to follow redirects that cross into a disallowed address range.
+  For a Git URL, use only Git's HTTPS transport to the repository URL.
 - Enforce a maximum response size and a request timeout. When
   `attestation.size` is present, reject responses that exceed it; in all
   cases apply a consumer-defined ceiling.
-- Treat every fetched document as untrusted input.
+- Treat every fetched document as untrusted input. For a Git URL, also
+  limit the total size and number of entries retrieved, and never run
+  hooks or other content from the repository.
 
 Consumers SHOULD prefer inline `data:` attestations and Data-URI logos
 to avoid leaking verification activity to third-party endpoints.
@@ -1125,8 +1267,8 @@ artifact or of claims about that artifact, consumers MUST require:
 - Either both `subject.digest` and `entry.digest` absent, or both present
   and exactly equal. When present, the consumer MUST verify artifact bytes
   against that digest using [Verifying Artifact Integrity](#verifying-artifact-integrity).
-- When `subject.url` is present, an absolute HTTPS URL exactly equal to
-  `entry.url`.
+- When `subject.url` is present, an absolute HTTPS URL or a
+  [Git URL](#git-urls) exactly equal to `entry.url`.
 - At least one of `subject.digest` or `subject.url` present. When both are
   present, both bindings MUST succeed; URL binding MUST NOT excuse a failed
   digest check.
@@ -1407,10 +1549,13 @@ the contents of documents served at those URLs.
 
 When an entry contains `digest`, verify its artifact representation as follows:
 
-1. Retrieve bytes from `entry.url`, or use `entry.data`, observing
+1. Retrieve bytes from `entry.url`, use `entry.data`, or, when
+   `entry.url` is a Git URL, retrieve the directory as described in
+   [Retrieving a Git URL](#retrieving-a-git-url), observing
    [Safe Fetching](#safe-fetching).
-2. Compute the digest of the retrieved bytes or the UTF-8 JCS-canonicalized
-   `data` value using the algorithm named by `entry.digest`.
+2. Compute the digest of the retrieved bytes, the UTF-8 JCS-canonicalized
+   `data` value, or the [Git tree manifest](#git-tree-manifest-digest)
+   using the algorithm named by `entry.digest`.
 3. Compare with `entry.digest`. A mismatch MUST fail artifact verification.
 
 A matching digest alone does not authenticate its source. Accepting an
@@ -1964,8 +2109,8 @@ appropriate to their threat model.
 
 **Layer 2 — Trust Manifest Signatures**
 : A manifest signature binds its complete claims to the artifact identifier,
-  version when present, type, and a digest or HTTPS URL through its signed
-  subject. The consumer authenticates its signer, checks every present artifact
+  version when present, type, and a digest, HTTPS URL, or Git URL through
+  its signed subject. The consumer authenticates its signer, checks every present artifact
   binding, and evaluates authority for the intended claim. A digest binds exact
   content; a URL-only endorsement permits the resource's representation to change.
   Independent contributor
@@ -2027,8 +2172,8 @@ both. This specification defends against substitution with three
 compounding mechanisms:
 
 - **Release binding.** Every accepted artifact endorsement jointly covers
-  subject identifier, type, version when present, and a digest or HTTPS URL,
-  plus the claims relied upon. Consumers check subject-to-entry equality and
+  subject identifier, type, version when present, and a digest, HTTPS URL,
+  or Git URL, plus the claims relied upon. Consumers check subject-to-entry equality and
   every present artifact binding. URL-only binding authenticates a resource
   location, not immutable content.
 - **Signer and claim authority.** Contributor identities are not proof. Publisher
@@ -2084,6 +2229,20 @@ MUST treat it as untrusted input. In particular:
 - Consumers SHOULD validate that the `data` content is well-formed
   JSON (or the expected format for the declared `type`) before
   processing.
+
+## Git URL Retrieval
+
+A [Git URL](#git-urls) points consumers at a repository chosen by the
+catalog author. Consumers MUST treat the retrieved directory as untrusted
+input and MUST NOT execute repository hooks, checkout filters, or other
+repository content as part of retrieval. Submodules and symbolic links
+that leave the directory are rejected by
+[Retrieving a Git URL](#retrieving-a-git-url) so that the directory cannot
+pull in content from outside the pinned commit or the consumer's file
+system. The commit pins the content but, in a SHA-1 repository, does not
+meet this specification's digest strength; consumers that need byte-level
+assurance MUST verify `digest`. Code that passes `entry.url` directly to
+an HTTP client MUST first check its scheme.
 
 ## Privacy Considerations
 
@@ -2296,7 +2455,7 @@ CatalogEntry = {
   identifier: text,
   ? displayName: text,
   type: text,
-  (url: text // data: any),
+  (url: text // data: any),  ; url: an HTTPS URL or a Git URL
   ? version: text,
   ? description: text,
   ? tags: [* text],
