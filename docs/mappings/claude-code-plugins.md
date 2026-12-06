@@ -48,10 +48,10 @@ documents, and supplies any verifiable host or publisher identifiers.
 | Plugin `version` | Entry `version`, conditionally | Omit it when a single referenced artifact directly exposes the canonical version. Include it when clients would otherwise need to process an archive or when catalog-level version selection requires it; when present, it must match the artifact. |
 | Plugin `category`, `tags`, and `keywords` | Entry `tags[]` | Merge and deduplicate the discovery terms selected for the catalog. |
 | Plugin `author.name` | Entry `publisher.displayName`, conditionally | The author may be used only when independently established as the publishing organization and paired with a verifiable identifier for that same entity. |
-| Plugin `source` | Input to entry `url` or `data` | The operator resolves the installation locator, then publishes or references a complete artifact representation. A repository or directory URL is not itself an artifact document. |
+| Plugin `source` | Entry `purl`, or input to entry `url` or `data` | A `git-subdir`, `github`, or `url` source maps to a Package URL pinned to a commit (see [Git Sources](#git-sources)). For other forms, the operator resolves the installation locator, then publishes or references a complete artifact representation. A repository or directory URL is not itself an artifact document. |
 | Plugin `homepage`, `repository`, and `license` | No direct core equivalent | They remain Claude metadata unless the artifact carries them or a separately defined extension preserves them. |
 | Plugin component fields and `strict` | Plugin artifact content and projection policy | They determine the effective Claude component definition. Publishing a component in another artifact format requires a separately defined conversion. |
-| *(not in marketplace metadata)* | Entry `type` | The catalog operator selects a type that describes the representation carried by `url` or `data`. |
+| *(not in marketplace metadata)* | Entry `type` | The catalog operator selects a type that describes the representation carried by `url`, `data`, or `purl`. |
 | *(not established by marketplace metadata)* | Entry, host, or publisher `identifier` | The responsible catalog operator or artifact publisher supplies the identifier. |
 | *(not in marketplace metadata)* | `trustManifests` | Add only independently established identity, attestation, or provenance information. Trust cannot be inferred from marketplace metadata. |
 
@@ -62,11 +62,65 @@ Claude Code supports several plugin source forms. Refer to the
 for their current syntax.
 
 Regardless of source form, an AI Catalog entry must contain a complete
-artifact representation through `url` or `data`. A `url` retrieves the
-artifact document represented by the entry, and that document should be
+artifact representation through `url`, `data`, or `purl`. A `url` retrieves
+the artifact document represented by the entry, and that document should be
 served with the media type declared by `type`. For this manifest-backed
 profile, an operator resolves the installation source and publishes or
 references `.claude-plugin/plugin.json` at a stable URL.
+
+### Git Sources
+
+A plugin whose source is a Git repository can instead be cataloged as the
+plugin directory itself, without rehosting it, using an entry `purl`
+member (see
+[Git Source purl Profile](https://agent-card.github.io/ai-catalog/spec/#git-source-purl-profile)).
+The entry `type` is `application/agent-plugins+zip`, and the retrieved
+directory is the plugin root. Claude Code source fields map as follows:
+
+| Claude Code source | Package URL |
+|:---|:---|
+| `github` `{repo, sha}` | `pkg:github/{repo}@{sha}` |
+| `git-subdir` on `https://github.com/{owner}/{repo}` `{path, sha}` | `pkg:github/{owner}/{repo}@{sha}#{path}` |
+| `git-subdir` or `url` on `https://bitbucket.org/{owner}/{repo}` | `pkg:bitbucket/{owner}/{repo}@{sha}#{path}` |
+| `git-subdir` or `url` on any other HTTPS host | `pkg:generic/{repo}@{sha}?vcs_url=git+https://{host}/{path-to-repo}@{sha}#{path}` (percent-encoded) |
+
+For `github` and `bitbucket`, lowercase the owner and repository names.
+A Package URL is always pinned. When a marketplace source has no `sha`,
+the catalog operator resolves `ref`, or the repository's default branch,
+to a full commit object name at projection time and uses it as the purl
+version. The `ref` itself is not carried; keep it in a namespaced entry
+extension if clients should show it. `owner/repo` shorthand in a
+`git-subdir` URL refers to GitHub. Sources that use SSH, `git://`,
+`file://`, or plain HTTP URLs cannot be represented; publish an archive at
+an HTTPS `url` instead.
+
+The operator computes the entry `digest` over the
+[Git tree manifest](https://agent-card.github.io/ai-catalog/spec/#git-tree-manifest-digest)
+of the plugin directory at that commit. A consumer can then fetch the
+plugin from the repository and verify it without trusting the hosting
+service.
+
+For the `review-tools` plugin above, after resolving `v1.2.0` to its
+commit, the operator can publish this entry:
+
+```json
+{
+  "identifier": "urn:air:plugins.example:claude-code/review-tools",
+  "type": "application/agent-plugins+zip",
+  "purl": "pkg:generic/claude-plugins@a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0?vcs_url=git%2Bhttps:%2F%2Fgit.example%2Fexample%2Fclaude-plugins.git%40a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0#plugins/review-tools",
+  "displayName": "Review Tools",
+  "version": "1.2.0",
+  "tags": ["development", "code-review", "review", "quality"],
+  "publisher": {
+    "identifier": "plugins.example",
+    "displayName": "Example Plugin Team"
+  },
+  "digest": "sha256:9c1185a5c5e9fc54612808977ee8f548b2258d31b4c8a1d0e8ab3e5b6b1d0f3a"
+}
+```
+
+The entry includes `displayName` and `version` because clients would
+otherwise need to retrieve the plugin directory to read them.
 
 ## Marketplace as AI Catalog
 

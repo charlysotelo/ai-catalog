@@ -323,6 +323,13 @@ provide the artifact content:
   is opaque to this specification. Like all catalog data, it is subject to
   the JCS input requirements in [Top-Level Structure](#top-level-structure).
 
+`purl`
+: A string containing a Package URL [[ECMA-427]] that conforms to the
+  [Git Source purl profile](#git-source-purl-profile). It locates the
+  artifact as a directory in a Git repository at a pinned commit. The
+  directory is the unpacked content of the artifact format declared in the
+  `type` field.
+
 The following members are OPTIONAL:
 
 <dl markdown="block">
@@ -418,8 +425,9 @@ for the full consumer resolution order.
 `digest`
 : A string containing the artifact content digest in [Digest Format](#digest-format).
   For `url`, hash the exact retrieved artifact bytes. For `data`, hash the
-  UTF-8 JCS-canonicalized [[RFC8785]] JSON value. A digest alone does not
-  authenticate its source; see
+  UTF-8 JCS-canonicalized [[RFC8785]] JSON value. For `purl`, hash the
+  [Git tree manifest](#git-tree-manifest-digest) of the retrieved directory.
+  A digest alone does not authenticate its source; see
   [Entry Release Coverage](#entry-release-coverage).
 
 `trustManifests`
@@ -629,6 +637,117 @@ publisher identity, trust, or equivalence with another identifier.
 
 The extension key is illustrative.
 
+## Git Source purl Profile
+
+A Catalog Entry `purl` member contains a Package URL [[ECMA-427]] that
+locates an artifact as a directory in a Git repository at a pinned commit.
+The purl MUST be valid under ECMA-427 and MUST have one of the following
+forms, shown here before percent-encoding:
+
+| Form | Repository URL |
+|:---|:---|
+| `pkg:github/{owner}/{repo}@{commit}#{subpath}` | `https://github.com/{owner}/{repo}.git` |
+| `pkg:bitbucket/{owner}/{repo}@{commit}#{subpath}` | `https://bitbucket.org/{owner}/{repo}.git` |
+| `pkg:generic/{name}@{commit}?vcs_url=git+https://{host}/{path}@{commit}#{subpath}` | `https://{host}/{path}` |
+
+In every form:
+
+- The version MUST be the full lowercase hexadecimal commit object name:
+  40 characters for a SHA-1 repository or 64 characters for a SHA-256
+  repository. Tags, branch names, and abbreviated object names MUST NOT be
+  used, even where the purl type allows them.
+- The subpath is OPTIONAL and names a directory relative to the
+  repository root in that commit. ECMA-427 forbids empty, `.`, and `..`
+  segments. When the subpath is absent, the artifact is the repository
+  root.
+- For `generic`, the `vcs_url` qualifier is REQUIRED. Its scheme MUST be
+  `git+https`, the revision after its final `@` MUST equal the purl
+  version, and it MUST NOT contain user information or a `#` fragment.
+  The `name` is informational and SHOULD be the repository's last path
+  segment.
+- The purl MUST NOT contain any other qualifier.
+
+The `github` and `bitbucket` types require a lowercased owner and
+repository name; both hosts resolve those names case-insensitively.
+
+```json
+{
+  "identifier": "urn:air:plugins.example:claude-code/review-tools",
+  "type": "application/agent-plugins+zip",
+  "purl": "pkg:github/example/claude-plugins@a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0#plugins/review-tools",
+  "version": "1.2.0",
+  "digest": "sha256:9c1185a5c5e9fc54612808977ee8f548b2258d31b4c8a1d0e8ab3e5b6b1d0f3a"
+}
+```
+
+A repository on any other host uses the `generic` form:
+
+```json
+{
+  "identifier": "urn:air:plugins.example:claude-code/review-tools",
+  "type": "application/agent-plugins+zip",
+  "purl": "pkg:generic/claude-plugins@a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0?vcs_url=git%2Bhttps:%2F%2Fgit.example%2Fexample%2Fclaude-plugins.git%40a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0#plugins/review-tools",
+  "version": "1.2.0",
+  "digest": "sha256:9c1185a5c5e9fc54612808977ee8f548b2258d31b4c8a1d0e8ab3e5b6b1d0f3a"
+}
+```
+
+The entry `identifier` identifies the artifact, not its location. It MUST
+remain stable when the purl changes.
+
+### Retrieving a purl Source
+
+A consumer retrieves the artifact for a `purl` member as follows:
+
+1. Parse the purl as specified by ECMA-427 and check it against the
+   profile above. Any other type, a version that is not a full commit
+   object name, or any other qualifier fails retrieval.
+2. Derive the repository URL from the table above and check it under
+   [Safe Fetching](#safe-fetching). Only Git's HTTPS transport is
+   permitted.
+3. Fetch the commit directly from the repository. If the server refuses
+   to fetch by commit, retrieval fails.
+4. Resolve the subpath in that commit. It MUST name a directory (a Git
+   tree). A missing path, a file, or a submodule fails retrieval.
+5. Take the directory's contents as stored in Git. Consumers MUST NOT
+   apply checkout filters, such as Git LFS smudge filters, end-of-line
+   conversion, or `export-ignore` attributes. Consumers MUST NOT fetch
+   submodules and MUST fail retrieval when the directory contains a
+   submodule or a symbolic link whose target resolves outside the
+   directory.
+6. When `entry.digest` is present, verify it as described in
+   [Verifying Artifact Integrity](#verifying-artifact-integrity).
+
+A shallow or partial fetch and a sparse checkout of the subpath are
+sufficient. The result is a directory that the consumer treats as the
+unpacked content of the artifact format declared by `type`; for example,
+for `application/agent-plugins+zip` it is the plugin root.
+
+Consumers that do not support purl sources MUST skip entries that contain
+`purl` and MUST NOT reject the catalog because of them.
+
+### Git Tree Manifest Digest
+
+A commit object name is a locator, not an artifact digest: most
+repositories use SHA-1, which does not meet the
+[Digest Format](#digest-format) minimum. The digest of a purl source
+artifact is computed over a tree manifest of the retrieved directory:
+
+1. List every regular file and symbolic link under the directory,
+   recursively, as stored in Git.
+2. For each item, produce one line consisting of a kind (`f` for a
+   regular file, `x` for an executable file, `l` for a symbolic link), a
+   space, the lowercase hexadecimal SHA-256 of the item's content (for a
+   symbolic link, its target), a space, the item's path relative to the
+   directory using `/` separators, and a line feed (`U+000A`).
+3. Sort the lines by path, comparing UTF-8 bytes. A path that contains a
+   line feed or is not valid UTF-8 fails digest computation.
+4. Compute the SHA-256 of the concatenated lines and write it in
+   [Digest Format](#digest-format).
+
+The tree manifest can be computed from Git objects or from a checkout and
+does not depend on any archive format.
+
 ## Publisher Object
 
 The Publisher object identifies the entity responsible for an artifact.
@@ -787,7 +906,8 @@ It MAY contain both `digest` and `url`.
   `subject.digest` MUST be present exactly when `entry.digest` is present,
   and its value MUST exactly equal `entry.digest`. For `url`, hash the exact
   retrieved artifact bytes. For `data`, hash the UTF-8 JCS-canonicalized
-  JSON value.
+  JSON value. For `purl`, hash the
+  [Git tree manifest](#git-tree-manifest-digest).
 
 `url`
 : An absolute HTTPS URL identifying the artifact resource. When present,
@@ -814,8 +934,8 @@ Accepting its claims for an entry
 requires [Entry Release Coverage](#entry-release-coverage). Digest-only
 binding permits mirrors serving identical bytes. When `subject.url` is
 present, changing the entry's URL requires updating the signed subject too.
-An inline `data` entry has no URL and therefore requires a digest to carry a
-signed Trust Manifest. These rules apply to every artifact type.
+An inline `data` entry and a `purl` entry have no URL and therefore require a
+digest to carry a signed Trust Manifest. These rules apply to every artifact type.
 
 ## Trust Schema Object
 
@@ -940,7 +1060,8 @@ identity using an unsupported profile.
 
 ### Safe Fetching
 
-Verification procedures direct consumers to fetch artifact URLs, evidence
+Verification procedures direct consumers to fetch artifact URLs,
+repository URLs derived from a `purl`, evidence
 references (`attestation.uri`, `statementUri`, and `registryUri`), and
 identity-resolution endpoints derived from signing metadata. These inputs
 may be attacker-controlled before authentication, so these fetches are a
@@ -954,10 +1075,13 @@ Consumers performing verification MUST:
   redirect.
 - Restrict fetches to the `https` scheme (or inline `data:` URIs) and
   refuse to follow redirects that cross into a disallowed address range.
+  For a [purl source](#git-source-purl-profile), use only Git's HTTPS transport.
 - Enforce a maximum response size and a request timeout. When
   `attestation.size` is present, reject responses that exceed it; in all
   cases apply a consumer-defined ceiling.
-- Treat every fetched document as untrusted input.
+- Treat every fetched document as untrusted input. For a purl source, also
+  limit the total size and number of entries retrieved, and never run
+  hooks or other content from the repository.
 
 Consumers SHOULD prefer inline `data:` attestations and Data-URI logos
 to avoid leaking verification activity to third-party endpoints.
@@ -1407,10 +1531,13 @@ the contents of documents served at those URLs.
 
 When an entry contains `digest`, verify its artifact representation as follows:
 
-1. Retrieve bytes from `entry.url`, or use `entry.data`, observing
+1. Retrieve bytes from `entry.url`, use `entry.data`, or retrieve the
+   directory located by `entry.purl` as described in
+   [Retrieving a purl Source](#retrieving-a-purl-source), observing
    [Safe Fetching](#safe-fetching).
-2. Compute the digest of the retrieved bytes or the UTF-8 JCS-canonicalized
-   `data` value using the algorithm named by `entry.digest`.
+2. Compute the digest of the retrieved bytes, the UTF-8 JCS-canonicalized
+   `data` value, or the [Git tree manifest](#git-tree-manifest-digest)
+   using the algorithm named by `entry.digest`.
 3. Compare with `entry.digest`. A mismatch MUST fail artifact verification.
 
 A matching digest alone does not authenticate its source. Accepting an
@@ -1662,7 +1789,7 @@ Consumers:
 - MUST NOT reject a document because it contains unrecognized members.
 - MUST NOT derive semantics defined by this specification from an
   unrecognized member. An unrecognized member MUST NOT alter how a consumer
-  interprets `identifier`, `type`, `url`, `data`, `version`, or any other
+  interprets `identifier`, `type`, `url`, `data`, `purl`, `version`, or any other
   defined member.
 - SHOULD preserve unrecognized members, unchanged, when republishing or
   re-serializing a catalog or entry, for example when a catalog operator
@@ -1893,8 +2020,8 @@ A conformant Minimal Catalog is a JSON document with media type
 
 - `specVersion` — the specification version string
 - `entries` — an array of Catalog Entry objects, each containing at
-  minimum `identifier`, `type`, and exactly one of `url` or
-  `data`
+  minimum `identifier`, `type`, and exactly one of `url`, `data`,
+  or `purl`
 
 All other defined members are OPTIONAL. This level supports consumers that
 only need a simple list of artifacts. Each manifest in `trustManifests`, when
@@ -2085,6 +2212,21 @@ MUST treat it as untrusted input. In particular:
   JSON (or the expected format for the declared `type`) before
   processing.
 
+## Git Source Retrieval
+
+A [purl source](#git-source-purl-profile) points consumers at a
+repository chosen by the catalog author. Consumers MUST treat the retrieved
+directory as untrusted input and MUST NOT execute repository hooks,
+checkout filters, or other repository content as part of retrieval.
+Submodules and symbolic links that leave the directory are rejected by
+[Retrieving a purl Source](#retrieving-a-purl-source) so that the
+directory cannot pull in content from outside the pinned commit or the
+consumer's file system. The profile forbids qualifiers other than
+`vcs_url`, so no qualifier can redirect the fetch to another location.
+The purl version pins the content but, in a SHA-1
+repository, does not meet this specification's digest strength; consumers
+that need byte-level assurance MUST verify `digest`.
+
 ## Privacy Considerations
 
 Logo URLs SHOULD use Data URIs [[RFC2397]] to avoid leaking client
@@ -2112,7 +2254,7 @@ classDiagram
         identifier string
         displayName string
         type string
-        url | data
+        url | data | purl
         version string
         publisher Publisher
         trustManifests TrustManifest[]
@@ -2296,7 +2438,7 @@ CatalogEntry = {
   identifier: text,
   ? displayName: text,
   type: text,
-  (url: text // data: any),
+  (url: text // data: any // purl: text),
   ? version: text,
   ? description: text,
   ? tags: [* text],

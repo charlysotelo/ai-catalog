@@ -23,6 +23,12 @@
       "status": "Draft",
       "publisher": "CNCF"
     },
+    "ECMA-427": {
+      "title": "Package-URL (PURL) Specification",
+      "href": "https://ecma-tc54.github.io/ECMA-427/",
+      "status": "Standard",
+      "publisher": "Ecma International"
+    },
     "RFC8785": {
       "title": "JSON Canonicalization Scheme (JCS)",
       "href": "https://www.rfc-editor.org/rfc/rfc8785",
