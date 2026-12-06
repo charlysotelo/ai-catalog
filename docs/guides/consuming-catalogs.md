@@ -100,7 +100,7 @@ Metadata retrieval must follow [Safe Fetching](https://agent-card.github.io/ai-c
 
 ## Resolving artifacts
 
-Each entry provides its artifact via either `url` or `data`:
+Each entry provides its artifact via exactly one of `url`, `data`, or `purl`:
 
 ```python
 def resolve_artifact(entry):
@@ -113,7 +113,14 @@ def resolve_artifact(entry):
         with urllib.request.urlopen(entry["url"]) as resp:
             return json.load(resp)
 
-    raise ValueError("Entry has neither url nor data")
+    if "purl" in entry:
+        # Artifact is a directory in a Git repository at a pinned commit,
+        # named by a Package URL. Retrieve it as the spec's
+        # "Retrieving a purl Source" describes, or skip the entry if you
+        # don't support purl sources.
+        return fetch_purl_directory(entry["purl"])
+
+    raise ValueError("Entry has no url, data, or purl")
 ```
 
 When fetching from `url`, the server should respond with the content type declared in the entry's `type` field.
