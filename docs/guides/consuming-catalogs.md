@@ -100,13 +100,19 @@ Metadata retrieval must follow [Safe Fetching](https://agent-card.github.io/ai-c
 
 ## Resolving artifacts
 
-Each entry provides its artifact via either `url` or `data`:
+Each entry provides its artifact via either `url` or `data`. A `url` is usually an HTTPS URL, but it can also be a Git URL (`git+https://...`) that points at a directory in a Git repository at a pinned commit:
 
 ```python
 def resolve_artifact(entry):
     if "data" in entry:
         # Artifact is inline — use directly
         return entry["data"]
+
+    if "url" in entry and entry["url"].startswith("git+https://"):
+        # Artifact is a directory in a Git repository at a pinned commit.
+        # Retrieve it as the spec's "Retrieving a Git URL" describes,
+        # or skip the entry if you don't support Git URLs.
+        return fetch_git_directory(entry["url"])
 
     if "url" in entry:
         # Fetch from the URL
